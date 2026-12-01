@@ -8,12 +8,24 @@
  * the base64 payload. Failures keep the original inline payload, so a blocked
  * network never breaks a model turn.
  *
+ * Configuration is declared as a Schemastery `Config` with `.volatile()`
+ * fields, so the DSH Plugins page can edit every option in place. The plugin
+ * reads those values live; no `cordis.patch.yml` edit is needed for normal use.
+ *
  * @module dsh-plugin-feed-image-url
  */
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import z from '@deepseek-ai/schemastery'
 import { createCache } from './lib/cache.js'
-import { normalizeConfig, SUPPORTED_MEDIA_TYPES } from './lib/config.js'
+import {
+  API_MAX_BYTES,
+  DEFAULT_ENDPOINT,
+  SUPPORTED_MEDIA_TYPES,
+  TTL_HOURS,
+  normalizeConfig,
+  unwrapConfig,
+} from './lib/config.js'
 import { createEgress } from './lib/egress.js'
 import { messageOf } from './lib/errors.js'
 import { installFetchPatch } from './lib/fetch-patch.js'
@@ -22,6 +34,37 @@ import { sniffMediaType } from './lib/upload.js'
 export const name = 'feed-image-url'
 
 export const inject = ['tools']
+
+/**
+ * Row configuration. Every user-facing field is volatile, which is what makes
+ * it editable on the Plugins page through `configForms` without a restart.
+ * `cache.file` stays ordinary: changing the cache location restarts the row.
+ */
+export const Config = z.object({
+  enabled: z.boolean().default(true).volatile(),
+  rewrite: z.object({
+    enabled: z.boolean().default(true).volatile(),
+    maxImageBytes: z.natural().default(API_MAX_BYTES).volatile(),
+    maxImagesPerBody: z.natural().default(32).volatile(),
+    timeoutMs: z.natural().default(90000).volatile(),
+    anthropicSource: z.boolean().default(true).volatile(),
+  }),
+  upload: z.object({
+    endpoint: z.string().default(DEFAULT_ENDPOINT).volatile(),
+    ttlHours: z.union(TTL_HOURS.map((hours) => z.const(hours))).default(24).volatile(),
+    direct: z.boolean().default(true).volatile(),
+    proxy: z.string().default('').volatile(),
+    timeoutMs: z.natural().default(60000).volatile(),
+  }),
+  cache: z.object({
+    file: z.string().default(''),
+    failureTtlMs: z.natural().default(10 * 60 * 1000).volatile(),
+    maxEntries: z.natural().default(5000).volatile(),
+  }),
+  tool: z.object({
+    enabled: z.boolean().default(true).volatile(),
+  }),
+})
 
 const RECENT_LIMIT = 24
 
@@ -47,15 +90,22 @@ async function resolveToolPath(ctx, filePath, exec) {
 /**
  * Register the plugin.
  * @param {any} ctx - Cordis plugin context.
- * @param {unknown} rawConfig - row config from the profile patch.
+ * @param {unknown} rawConfig - resolved row config from the Loader.
  */
 export function apply(ctx, rawConfig) {
-  const config = normalizeConfig(rawConfig)
   const logger = ctx.logger ?? console
-  if (!config.enabled) {
-    logger.info('feed-image-url: disabled by config')
-    return
+  let config = normalizeConfig(unwrapConfig(rawConfig))
+
+  /** Read the row config fresh, keeping the last valid snapshot on a bad write. */
+  function current() {
+    try {
+      config = normalizeConfig(unwrapConfig(rawConfig))
+    } catch (error) {
+      logger.warn(`feed-image-url: keeping the last valid configuration: ${messageOf(error)}`)
+    }
+    return config
   }
+
   const startedAt = Date.now()
   const stats = {
     requestsScanned: 0,
@@ -72,11 +122,18 @@ export function apply(ctx, rawConfig) {
     recent.unshift({ at: Date.now(), ...event })
     if (recent.length > RECENT_LIMIT) recent.length = RECENT_LIMIT
   }
-  const cache = createCache({ ...config.cache, logger })
-  const egress = createEgress({ config, cache, logger, stats, onEvent })
+
+  const cache = createCache({
+    file: config.cache.file,
+    maxEntries: () => current().cache.maxEntries,
+    failureTtlMs: () => current().cache.failureTtlMs,
+    logger,
+  })
+  const egress = createEgress({ current, cache, logger, stats, onEvent })
 
   async function resolveImage(entry) {
-    if (entry.bytes > config.rewrite.maxImageBytes) {
+    const active = current()
+    if (entry.bytes > active.rewrite.maxImageBytes) {
       onEvent({ kind: 'skip', detail: `image of ${entry.bytes} bytes exceeds rewrite.maxImageBytes` })
       return null
     }
@@ -91,17 +148,19 @@ export function apply(ctx, rawConfig) {
 
   let fetchPatch
   async function runAction(action, args, exec) {
+    const active = current()
     if (action === 'status') {
       const cacheStats = await cache.stats()
       return {
         ok: true,
         startedAt,
         config: {
-          endpoint: config.upload.endpoint,
-          ttlHours: config.upload.ttlHours,
-          rewrite: config.rewrite.enabled,
-          direct: config.upload.direct,
-          proxy: config.upload.proxy || null,
+          enabled: active.enabled,
+          endpoint: active.upload.endpoint,
+          ttlHours: active.upload.ttlHours,
+          rewrite: active.rewrite.enabled,
+          direct: active.upload.direct,
+          proxy: active.upload.proxy || null,
           cacheFile: cacheStats.file,
         },
         stats,
@@ -120,7 +179,7 @@ export function apply(ctx, rawConfig) {
       if (mediaType === undefined) {
         return { ok: false, error: `${target} is not a PNG, JPEG, GIF, WebP or AVIF image` }
       }
-      if (bytes.length > config.rewrite.maxImageBytes) {
+      if (bytes.length > active.rewrite.maxImageBytes) {
         return { ok: false, error: `file is ${bytes.length} bytes, above rewrite.maxImageBytes` }
       }
       if (!SUPPORTED_MEDIA_TYPES.includes(mediaType)) {
@@ -136,51 +195,84 @@ export function apply(ctx, rawConfig) {
     return { ok: false, error: `unknown action ${JSON.stringify(action)}` }
   }
 
-  if (config.tool.enabled) {
-    const tool = {
-      name: 'feed_image_url',
-      description: 'Upload a local image file to the FeedBox /feed/upload service and return its public URL, or report the shared image-URL cache. Identical images (same SHA-256) reuse a still-valid earlier upload instead of uploading again. The same replacement runs automatically for images sent to the model.',
-      parameters: {
-        type: 'object',
-        properties: {
-          action: {
-            type: 'string',
-            enum: ['status', 'upload', 'clear_failures'],
-            description: 'status: cache and rewrite statistics; upload: upload one local image; clear_failures: forget cached upload failures.',
-          },
-          path: {
-            type: 'string',
-            description: 'Image file path for action=upload (absolute, or relative to the session workspace).',
-          },
+  const tool = {
+    name: 'feed_image_url',
+    description: 'Upload a local image file to the FeedBox /feed/upload service and return its public URL, or report the shared image-URL cache. Identical images (same SHA-256) reuse a still-valid earlier upload instead of uploading again. The same replacement runs automatically for images sent to the model.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['status', 'upload', 'clear_failures'],
+          description: 'status: cache and rewrite statistics; upload: upload one local image; clear_failures: forget cached upload failures.',
         },
-        required: ['action'],
-        additionalProperties: false,
+        path: {
+          type: 'string',
+          description: 'Image file path for action=upload (absolute, or relative to the session workspace).',
+        },
       },
-      output: {
-        schema: { type: 'string' },
-        render: (_args, value) => [{ type: 'text', text: value }],
-      },
-      async execute(args, exec) {
-        const result = await runAction(String(args.action ?? ''), args, exec)
-        return JSON.stringify(result, null, 2)
-      },
-    }
-    ctx.effect(() => ctx.tools.register(tool), 'feed-image-url: tool')
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(args, exec) {
+      const result = await runAction(String(args.action ?? ''), args, exec)
+      return JSON.stringify(result, null, 2)
+    },
   }
 
-  if (config.rewrite.enabled) {
-    ctx.effect(() => {
-      fetchPatch = installFetchPatch({
-        config,
-        logger,
-        stats,
-        onEvent,
-        resolveImage,
-        uploadEndpoint: config.upload.endpoint,
-      })
-      return fetchPatch
-    }, 'feed-image-url: fetch rewrite')
+  let toolDispose
+  /**
+   * Bring the tool and fetch patch in line with the current row config.
+   * A settings-page write emits `loader/volatile-update`, so enabling or
+   * disabling either half happens without restarting the row.
+   */
+  function reconcile() {
+    const active = current()
+    const wantTool = active.enabled && active.tool.enabled
+    if (wantTool && toolDispose === undefined) {
+      toolDispose = ctx.tools.register(tool)
+    } else if (!wantTool && toolDispose !== undefined) {
+      toolDispose()
+      toolDispose = undefined
+    }
+
+    const wantPatch = active.enabled && active.rewrite.enabled
+    if (wantPatch && fetchPatch === undefined) {
+      fetchPatch = installFetchPatch({ current, logger, stats, onEvent, resolveImage })
+    } else if (!wantPatch && fetchPatch !== undefined) {
+      fetchPatch()
+      fetchPatch = undefined
+    }
   }
-  ctx.effect(() => () => void cache.dispose(), 'feed-image-url: cache')
-  logger.info(`feed-image-url: rewriting inline images to ${config.upload.endpoint} URLs (ttl ${config.upload.ttlHours}h, cache ${config.cache.file})`)
+
+  ctx.effect(() => {
+    reconcile()
+    const offVolatile = ctx.on('loader/volatile-update', () => {
+      reconcile()
+      logger.info('feed-image-url: applied configuration change without a restart')
+    })
+    return () => {
+      offVolatile?.()
+      if (toolDispose !== undefined) {
+        toolDispose()
+        toolDispose = undefined
+      }
+      if (fetchPatch !== undefined) {
+        fetchPatch()
+        fetchPatch = undefined
+      }
+      void cache.dispose()
+    }
+  }, 'feed-image-url: tool and fetch rewrite')
+
+  const active = current()
+  if (!active.enabled) {
+    logger.info('feed-image-url: disabled by config; enable it on the Plugins page to activate')
+    return
+  }
+  logger.info(`feed-image-url: rewriting inline images to ${active.upload.endpoint} URLs (ttl ${active.upload.ttlHours}h, cache ${config.cache.file})`)
 }
