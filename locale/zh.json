@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "FeedBox 图片外链",
-    "description": "把聊天里的内联图片按哈希去重后上传到 FeedBox /feed/upload，发给模型时改用公开 URL 而不是 base64；可设 3/12/24/68 小时有效期。"
+    "description": "把聊天里的内联图片按哈希去重后上传到 FeedBox /feed/upload，发给模型时改用公开 URL 而不是 base64；可设 3/12/24/68 小时有效期。在本页或设置页即可修改配置。"
   }
 }

@@ -1,8 +1,9 @@
 # dsh-plugin-feed-image-url bundle patch.
 #
-# Inserts one Host plugin row. The row config below is the profile's starting
-# point: every key is optional, and a higher patch layer may override one value
-# without restating the rest.
+# Inserts one Host plugin row. These values are the bundle's defaults; the
+# Plugins page exposes every user-facing option (and writes the profile
+# override layer) so you do not need to edit this file for normal use.
+# A higher patch layer may still override one value without restating the rest.
 - insert:
     - id: feed-image-url
       name: '@lityouyou/dsh-plugin-feed-image-url'

@@ -39,7 +39,9 @@ data:image/png;base64,iVBORw0…   ->   https://filebox.transmission2.eu.org/202
 
 ## 配置
 
-插件包补丁（`cordis.patch.yml`）会插入 `feed-image-url` 这一行；所有键都是可选的，上层补丁可以只覆盖其中一个值，而不必重写整段配置。
+安装后打开侧边栏的 **插件（Plugins）** 页，进入 **FeedBox 图片外链**，页面中间的配置区即可修改全部选项：总开关、改写策略、上传接口与有效期、代理、缓存上限、agent 工具开关。保存后立即生效，不需要重启，也不需要手动编辑 `cordis.patch.yml`；写入的是配置覆盖层，具体值会自动落到当前 profile 的补丁文件中。
+
+插件包自带的 `cordis.patch.yml` 只负责插入 `feed-image-url` 这一行并给出默认值。所有键都是可选的，上层补丁仍可只覆盖其中一个值，而不必重写整段配置；`cache.file` 属于启动期配置，改它会让插件行重启一次，因此不在设置页展示。
 
 ```yaml
 - id: feed-image-url
@@ -79,7 +81,8 @@ data:image/png;base64,iVBORw0…   ->   https://filebox.transmission2.eu.org/202
 
 ## 文件结构
 
-- `index.js` — 插件注册（工具 + fetch 改写）。
+- `index.js` — 插件注册（Config、工具 + fetch 改写）。
+- `client.js` — 插件页配置界面（`plugins.bundle.config`，经 `configForms` 写入）。
 - `lib/rewrite.js` — 纯函数式的请求体扫描/改写，覆盖 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 的图片分片。
 - `lib/fetch-patch.js` — 全局 `fetch` 包装。
 - `lib/egress.js` — 缓存查询、并发去重、直连/代理传输回退。
@@ -94,7 +97,7 @@ data:image/png;base64,iVBORw0…   ->   https://filebox.transmission2.eu.org/202
 ## 开发
 
 ```bash
-npm test                            # node --test，20 个单元测试
+npm test                            # node --test，25 个单元测试
 node test/live-upload.mjs <image> 24
 node test/probe-raw.mjs <public-url>
 ```

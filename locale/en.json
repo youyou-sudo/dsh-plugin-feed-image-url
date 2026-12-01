@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "FeedBox Image URLs",
-    "description": "Upload inline chat images to the FeedBox /feed/upload API once (hash dedupe, 3/12/24/68-hour links) and send the public URL to the model instead of base64."
+    "description": "Upload inline chat images to the FeedBox /feed/upload API once (hash dedupe, 3/12/24/68-hour links) and send the public URL to the model instead of base64. Configure it on this page or in Settings."
   }
 }
