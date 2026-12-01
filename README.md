@@ -2,6 +2,19 @@
 
 DeepSeek Harness 插件包（bundle）：把聊天里的内联图片按 SHA-256 去重上传到 FeedBox 的 `/feed/upload` 接口，之后发给模型的是公开 URL，而不是几 MB 的 base64 data URL。
 
+## 安装
+
+包发布在 npm 上：`@lityouyou/dsh-plugin-feed-image-url`（公开）。
+
+在 DSH 的插件管理（Plugin Manager）里按包名安装该 bundle；安装会一次完成包安装与 bundle 选择，并自动插入 `feed-image-url` 插件行（默认启用）。安装后插件页应显示“FeedBox 图片外链”标题、对应描述与图标。
+
+确认生效：
+
+1. 调用 `feed_image_url`，`action=status` 返回 endpoint、TTL 与缓存文件路径；
+2. 发一张图片后再看 `status`：`stats.imagesRewritten` 增长，`recent` 里出现 `rewrite` 事件。
+
+开发调试时也可以直接安装本仓库目录（本地目录安装链接的是工作区，不走 npm）。
+
 ## 为什么需要它
 
 Harness 每次构造模型请求时都会重新序列化整段对话，所以同一张截图会在一轮又一轮的请求里以 base64 反复出现。本插件挂接宿主进程的出站 `fetch`，找出请求体里的图片分片，让每张不同的图片只上传一次（磁盘上的 SHA-256 缓存），然后把公开 URL 替换进去：
@@ -84,6 +97,14 @@ npm test                            # node --test，20 个单元测试
 node test/live-upload.mjs <image> 24
 node test/probe-raw.mjs <public-url>
 ```
+
+发布（维护者，需要 npm 登录且有 `@lityouyou` scope 权限；2FA 账号会要求一次性验证码）：
+
+```bash
+npm publish --access public
+```
+
+`prepublishOnly` 会先跑一遍单元测试，`files` 白名单只打包运行时文件、补丁、语言包、图标与 README。
 
 ## 许可
 
