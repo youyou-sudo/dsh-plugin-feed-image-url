@@ -69,3 +69,19 @@ test('keep the cache file valid JSON after a set', async () => {
   const parsed = JSON.parse(await readFile(file, 'utf8'))
   assert.equal(parsed.urls.abc.url, 'https://filebox.example/a.png')
 })
+
+test('read the entry cap from a live function', async () => {
+  const file = await tempCacheFile()
+  let maxEntries = 2
+  const cache = createCache({ file, maxEntries: () => maxEntries, failureTtlMs: 1000, logger })
+  const future = Date.now() + 3600_000
+  await cache.set('a', { url: 'https://filebox.example/a.png', createdAt: 1, expiresAt: future })
+  await cache.set('b', { url: 'https://filebox.example/b.png', createdAt: 2, expiresAt: future })
+  await cache.set('c', { url: 'https://filebox.example/c.png', createdAt: 3, expiresAt: future })
+  assert.equal((await cache.stats()).urls, 2)
+
+  maxEntries = 1
+  await cache.set('d', { url: 'https://filebox.example/d.png', createdAt: 4, expiresAt: future })
+  assert.equal((await cache.stats()).urls, 1)
+  await cache.dispose()
+})
