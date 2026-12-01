@@ -89,6 +89,7 @@ data:image/png;base64,iVBORw0…   ->   https://filebox.transmission2.eu.org/202
 - `lib/config.js` — 配置默认值与归一化。
 - `lib/errors.js` — 统一的错误信息格式化。
 - `test/` — 单元测试，以及三个手动联调诊断脚本：`live-upload.mjs`、`probe-model-url.mjs`、`probe-raw.mjs`。
+- `.github/workflows/publish.yml` — tag 触发的 npm 发布工作流（Trusted Publishing + provenance）。
 
 ## 开发
 
@@ -98,7 +99,20 @@ node test/live-upload.mjs <image> 24
 node test/probe-raw.mjs <public-url>
 ```
 
-发布（维护者，需要 npm 登录且有 `@lityouyou` scope 权限；2FA 账号会要求一次性验证码）：
+## 发布（维护者）
+
+`.github/workflows/publish.yml` 通过 npm Trusted Publishing（GitHub OIDC）发布，仓库里不需要存放 npm token，也不需要手动输入 2FA 验证码。
+
+常规发布流程：
+
+```bash
+npm version patch                   # 或 minor / major，改动 package.json 的 version
+git push --follow-tags              # 推送提交与 v0.1.1 之类的 tag，触发发布工作流
+```
+
+工作流会先校验 tag 与 `package.json` 版本一致、跑单元测试，再带 `--provenance` 发布到 npm。也可以在 Actions 页面手动 Run workflow 补发。
+
+没有配置受信任发布者时，可以手动发布（需要 npm 登录且有 `@lityouyou` scope 权限，2FA 账号会要求一次性验证码）：
 
 ```bash
 npm publish --access public
