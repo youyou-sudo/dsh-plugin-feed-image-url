@@ -1,6 +1,6 @@
 {
   "name": "@lityouyou/dsh-plugin-feed-image-url",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "DeepSeek Harness 插件包：把聊天里的内联图片按哈希去重后上传到 FeedBox /feed/upload（有效期 3/12/24/68 小时），发给模型时改用公开 URL 而不是 base64。",
   "keywords": [
