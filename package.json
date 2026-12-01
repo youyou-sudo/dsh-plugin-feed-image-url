@@ -1,0 +1,52 @@
+{
+  "name": "dsh-plugin-feed-image-url",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DeepSeek Harness 插件包：把聊天里的内联图片按哈希去重后上传到 FeedBox /feed/upload（有效期 3/12/24/68 小时），发给模型时改用公开 URL 而不是 base64。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "image",
+    "upload",
+    "base64"
+  ],
+  "homepage": "https://github.com/youyou-sudo/dsh-plugin-feed-image-url#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/youyou-sudo/dsh-plugin-feed-image-url.git"
+  },
+  "bugs": {
+    "url": "https://github.com/youyou-sudo/dsh-plugin-feed-image-url/issues"
+  },
+  "license": "MIT",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib/*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

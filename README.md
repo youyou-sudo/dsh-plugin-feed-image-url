@@ -1,0 +1,90 @@
+# dsh-plugin-feed-image-url
+
+DeepSeek Harness 插件包（bundle）：把聊天里的内联图片按 SHA-256 去重上传到 FeedBox 的 `/feed/upload` 接口，之后发给模型的是公开 URL，而不是几 MB 的 base64 data URL。
+
+## 为什么需要它
+
+Harness 每次构造模型请求时都会重新序列化整段对话，所以同一张截图会在一轮又一轮的请求里以 base64 反复出现。本插件挂接宿主进程的出站 `fetch`，找出请求体里的图片分片，让每张不同的图片只上传一次（磁盘上的 SHA-256 缓存），然后把公开 URL 替换进去：
+
+```
+data:image/png;base64,iVBORw0…   ->   https://filebox.transmission2.eu.org/2026/12/01/<hash>.png
+```
+
+第一轮之后图片几乎不再产生额外开销：缓存命中时不会发生任何网络请求；临近过期的链接会被重新上传，而不是继续复用。
+
+## 接口约定（实现见 `lib/upload.js`）
+
+`POST /feed/upload`，`Content-Type: multipart/form-data`
+
+| 字段 | 取值 |
+| --- | --- |
+| `file` | JPG / PNG / WebP / GIF / AVIF，不超过 20 MB |
+| `ttl` | `3`、`12`、`24` 或 `68`（小时） |
+
+成功返回：`{ ok: true, url, key, hash, format, size, width, height, ttlHours, createdAt, expiresAt, deduped }`。
+失败返回：`{ ok: false, error }`，状态码 400（参数错误或图片损坏）、413（超过 20 MB）或 415（格式不支持）。同一天重复上传同一张图片会直接返回先前的 URL，并带上 `deduped: true`。
+
+## 配置
+
+插件包补丁（`cordis.patch.yml`）会插入 `feed-image-url` 这一行；所有键都是可选的，上层补丁可以只覆盖其中一个值，而不必重写整段配置。
+
+```yaml
+- id: feed-image-url
+  config:
+    enabled: true
+    rewrite:
+      enabled: true            # 设为 false 时保留工具，但不再改写模型请求
+      maxImageBytes: 20971520  # 与接口一致的 20 MB 上限
+      maxImagesPerBody: 32
+      timeoutMs: 90000
+      anthropicSource: true    # 同时改写 Anthropic source.type=base64 图片块
+    upload:
+      endpoint: https://page1.jerryyang.eu.org/feed/upload
+      ttlHours: 24             # 3 | 12 | 24 | 68
+      direct: true
+      proxy: ""                # 例如 http://127.0.0.1:7890
+      timeoutMs: 60000
+    cache:
+      file: ""                 # 默认 <DSH_HOME>/feed-image-url/cache.json
+      failureTtlMs: 600000
+      maxEntries: 5000
+    tool:
+      enabled: true
+```
+
+## 工具
+
+`feed_image_url`（供 agent 调用）：
+
+- `action=status` — 返回 endpoint、ttl、改写计数、缓存数量以及最近 24 条事件。
+- `action=upload` 配合 `path` — 上传一张本地图片，返回 `{ ok, url, hash, expiresAt, deduped }`。
+- `action=clear_failures` — 清除已记住的上传失败记录。
+
+## 失败行为
+
+每一步改写都是 fail-open（失败即放行）：接口不可达、上传被拒、图片过大或超时，都会保留原始内联图片，因此上传服务故障不会中断模型请求。一次失败会在 `cache.failureTtlMs` 内被记住，下一轮不会再次等待超时。
+
+## 文件结构
+
+- `index.js` — 插件注册（工具 + fetch 改写）。
+- `lib/rewrite.js` — 纯函数式的请求体扫描/改写，覆盖 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 的图片分片。
+- `lib/fetch-patch.js` — 全局 `fetch` 包装。
+- `lib/egress.js` — 缓存查询、并发去重、直连/代理传输回退。
+- `lib/upload.js` — multipart 编码、magic bytes 嗅探、响应解析。
+- `lib/http.js` — `node:https` 直连与 CONNECT 隧道请求。
+- `lib/cache.js` — 持久化的 SHA-256 → URL 缓存，遵守 `expiresAt`。
+- `lib/config.js` — 配置默认值与归一化。
+- `lib/errors.js` — 统一的错误信息格式化。
+- `test/` — 单元测试，以及三个手动联调诊断脚本：`live-upload.mjs`、`probe-model-url.mjs`、`probe-raw.mjs`。
+
+## 开发
+
+```bash
+npm test                            # node --test，20 个单元测试
+node test/live-upload.mjs <image> 24
+node test/probe-raw.mjs <public-url>
+```
+
+## 许可
+
+MIT

@@ -1,0 +1,18 @@
+# Runtime and local state
+node_modules/
+.codegraph/
+*.log
+*.tmp
+
+# Plugin cache written under DSH_HOME or a custom cache.file
+cache.json
+
+# Secrets and local environment overrides
+.env
+.env.*
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

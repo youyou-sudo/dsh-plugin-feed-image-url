@@ -1,0 +1,33 @@
+# dsh-plugin-feed-image-url bundle patch.
+#
+# Inserts one Host plugin row. The row config below is the profile's starting
+# point: every key is optional, and a higher patch layer may override one value
+# without restating the rest.
+- insert:
+    - id: feed-image-url
+      name: dsh-plugin-feed-image-url
+      config:
+        enabled: true
+        rewrite:
+          # Replace inline base64 images in model requests with public URLs.
+          # Set false to keep the tool while leaving model traffic untouched.
+          enabled: true
+          # The upload API accepts at most 20 MB per image.
+          maxImageBytes: 20971520
+          maxImagesPerBody: 32
+          timeoutMs: 90000
+          # Also convert Anthropic `source.type = base64` image blocks.
+          anthropicSource: true
+        upload:
+          endpoint: https://page1.jerryyang.eu.org/feed/upload
+          # One of 3, 12, 24, 68 (hours).
+          ttlHours: 24
+          # Direct TLS first; set proxy when the direct route cannot reach the API.
+          direct: true
+          proxy: ""
+          timeoutMs: 60000
+        cache:
+          failureTtlMs: 600000
+          maxEntries: 5000
+        tool:
+          enabled: true
